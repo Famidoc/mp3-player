@@ -1296,14 +1296,45 @@
           vocalAudio.currentTime = targetTime;
         };
 
+        const safeFetchJson = async (url, options = {}, retries = 2, delayMs = 1500, timeoutMs = 15000) => {
+          for (let attempt = 0; attempt <= retries; attempt++) {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+              const fetchOptions = { ...options, signal: controller.signal };
+              const res = await fetch(url, fetchOptions);
+              clearTimeout(timeoutId);
+              const rawText = await res.text();
+              const trimmed = rawText.trim();
+              if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html') || trimmed.startsWith('<head')) {
+                throw new Error('Google 伺服器暫時忙碌或回傳錯誤頁面 (HTML)');
+              }
+              try {
+                return JSON.parse(rawText);
+              } catch (e) {
+                throw new Error('資料格式解析失敗: ' + e.message);
+              }
+            } catch (err) {
+              clearTimeout(timeoutId);
+              const isAbort = err.name === 'AbortError';
+              const isLast = attempt === retries;
+              console.warn(`[MP3 API] 請求失敗 (第 ${attempt + 1} 次):`, isAbort ? '連線逾時' : err.message);
+              if (isLast) {
+                if (isAbort) throw new Error('連線逾時 (Google 伺服器回應過慢，請稍後重試)');
+                throw err;
+              }
+              await new Promise(r => setTimeout(r, delayMs));
+            }
+          }
+        };
+
         const fetchDatabase = async () => {
           if (!gasApiUrl.value || gasApiUrl.value.trim() === "" || gasApiUrl.value.includes("YOUR_GAS_WEB_APP_URL_HERE")) {
             showSettingsModal.value = true;
             return;
           }
           try {
-            const res = await fetch(`${gasApiUrl.value}?action=getDb`);
-            const json = await res.json();
+            const json = await safeFetchJson(`${gasApiUrl.value}?action=getDb`, {}, 2, 1500, 15000);
             if (json.success) {
               songs.value = json.data.songs || [];
               visitors.value = json.data.visitors || {};
@@ -1316,8 +1347,7 @@
           if (!userName.value || !gasApiUrl.value) return;
           todayStr.value = getTaiwanDateStr(); 
           try {
-            const res = await fetch(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'addVisitor', userName: userName.value, today: todayStr.value }) });
-            const json = await res.json();
+            const json = await safeFetchJson(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'addVisitor', userName: userName.value, today: todayStr.value }) }, 1, 1000);
             if (json.success) visitors.value[todayStr.value] = json.visitors;
           } catch (e) {}
         };
@@ -1326,14 +1356,15 @@
           if (!userName.value) return showSettingsModal.value = true || triggerToast("請先輸入您的代號以開始收藏！");
           const type = isMyFavorite(song) ? 'remove' : 'add';
           try {
-            const res = await fetch(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'toggleOwner', songId: song.id, userName: userName.value, type }) });
-            const json = await res.json();
+            const json = await safeFetchJson(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'toggleOwner', songId: song.id, userName: userName.value, type }) }, 1, 1200);
             if (json.success) {
               const idx = songs.value.findIndex(s => s.id === song.id);
               if (idx !== -1) songs.value[idx] = json.song;
               triggerToast(type === 'add' ? "已加入您的專屬歌單！" : "已從您的歌單移出。");
+            } else {
+              triggerToast("更新失敗: " + (json.error || "伺服器錯誤"));
             }
-          } catch (e) { triggerToast("連線失敗。"); }
+          } catch (e) { triggerToast("連線失敗: " + e.message); }
         };
 
         const isMyFavorite = (song) => song.owners && song.owners.includes(userName.value);
@@ -1345,32 +1376,30 @@
           if (!currentSong.value) return;
           loadingLyric.value = true;
           try {
-            const res = await fetch(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'updateLyric', songId: currentSong.value.id, lyric: editableLyric.value, userName: userName.value }) });
-            const json = await res.json();
+            const json = await safeFetchJson(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'updateLyric', songId: currentSong.value.id, lyric: editableLyric.value, userName: userName.value }) }, 1, 1200);
             if (json.success) {
               const idx = songs.value.findIndex(s => s.id === currentSong.value.id);
               if (idx !== -1) songs.value[idx] = json.song;
               triggerToast("歌詞更新成功！");
               isEditingLyric.value = false;
             } else triggerToast("更新失敗: " + json.error);
-          } catch (e) { triggerToast("儲存歌詞連線出錯。"); } finally { loadingLyric.value = false; }
+          } catch (e) { triggerToast("儲存歌詞連線出錯: " + e.message); } finally { loadingLyric.value = false; }
         };
 
         const saveOffset = async () => {
           if (!currentSong.value) return;
           try {
             triggerToast("儲存微調值中...");
-            const res = await fetch(gasApiUrl.value, {
+            const json = await safeFetchJson(gasApiUrl.value, {
               method: 'POST',
               body: JSON.stringify({ action: 'updateOffset', songId: currentSong.value.id, offset: lyricOffset.value, userName: userName.value })
-            });
-            const json = await res.json();
+            }, 1, 1200);
             if (json.success) {
               const idx = songs.value.findIndex(s => s.id === currentSong.value.id);
               if (idx !== -1) songs.value[idx].offset = lyricOffset.value;
               triggerToast("微調值已永久記憶！");
             } else triggerToast("儲存失敗: " + json.error);
-          } catch(e) { triggerToast("連線失敗"); }
+          } catch(e) { triggerToast("連線失敗: " + e.message); }
         };
 
         const openEditOwnersModal = () => {
@@ -1387,7 +1416,7 @@
           if (!editOwnersForm.value.songId) return;
           loading.value = true;
           try {
-            const res = await fetch(gasApiUrl.value, {
+            const json = await safeFetchJson(gasApiUrl.value, {
               method: 'POST',
               body: JSON.stringify({
                 action: 'updateOwners',
@@ -1395,8 +1424,7 @@
                 ownersStr: editOwnersForm.value.ownersStr,
                 userName: userName.value
               })
-            });
-            const json = await res.json();
+            }, 1, 1200);
             if (json.success) {
               const idx = songs.value.findIndex(s => s.id === editOwnersForm.value.songId);
               if (idx !== -1) songs.value[idx] = json.song;
@@ -1406,7 +1434,7 @@
               triggerToast("更新失敗: " + json.error);
             }
           } catch (e) {
-            triggerToast("連線出錯，無法更新。");
+            triggerToast("連線出錯，無法更新: " + e.message);
           } finally {
             loading.value = false;
           }
@@ -1426,7 +1454,7 @@
           if (!editSongForm.value.songId) return;
           loading.value = true;
           try {
-            const res = await fetch(gasApiUrl.value, {
+            const json = await safeFetchJson(gasApiUrl.value, {
               method: 'POST',
               body: JSON.stringify({
                 action: 'updateSongInfo',
@@ -1436,8 +1464,7 @@
                 userName: userName.value,
                 adminPwd: adminPwd.value
               })
-            });
-            const json = await res.json();
+            }, 1, 1200);
             if (json.success) {
               const idx = songs.value.findIndex(s => s.id === editSongForm.value.songId);
               if (idx !== -1) songs.value[idx] = json.song;
@@ -1447,7 +1474,7 @@
               triggerToast("更新失敗: " + json.error);
             }
           } catch (e) {
-            triggerToast("連線出錯，無法更新。");
+            triggerToast("連線出錯，無法更新: " + e.message);
           } finally {
             loading.value = false;
           }
@@ -1457,11 +1484,10 @@
           if (!confirm("⚠️ 警告：確定要刪除這首歌嗎？\n這將會將 Google Drive 中的 MP3 檔案移至垃圾桶，並從歌單中永久移除！")) return;
           loading.value = true;
           try {
-            const res = await fetch(gasApiUrl.value, {
+            const json = await safeFetchJson(gasApiUrl.value, {
               method: 'POST',
               body: JSON.stringify({ action: 'deleteSong', songId: editSongForm.value.songId, userName: userName.value, adminPwd: adminPwd.value })
-            });
-            const json = await res.json();
+            }, 1, 1200);
             if (json.success) {
               songs.value = songs.value.filter(s => s.id !== editSongForm.value.songId);
               triggerToast("歌曲已成功刪除並移至垃圾桶！");
@@ -1477,7 +1503,7 @@
               triggerToast("刪除失敗: " + json.error);
             }
           } catch (e) {
-            triggerToast("連線出錯，無法刪除。");
+            triggerToast("連線出錯，無法刪除: " + e.message);
           } finally {
             loading.value = false;
           }
@@ -1495,10 +1521,10 @@
           if (!userName.value) return showSettingsModal.value = true || triggerToast("請先留名！");
           loading.value = true;
           try {
-            const res = await fetch(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'orderSong', songName, singerName, userName: userName.value }) });
-            const json = await res.json();
+            const json = await safeFetchJson(gasApiUrl.value, { method: 'POST', body: JSON.stringify({ action: 'orderSong', songName, singerName, userName: userName.value }) }, 1, 1200);
             if (json.success) { triggerToast("點歌願望發送成功！"); showOrderModal.value = false; orderForm.value = { songName: '', singerName: '' }; }
-          } catch (e) { triggerToast("連線出錯。"); } finally { loading.value = false; }
+            else triggerToast("點歌失敗: " + (json.error || "請稍候重試"));
+          } catch (e) { triggerToast("連線出錯: " + e.message); } finally { loading.value = false; }
         };
 
         const submitUploadSong = async () => {
@@ -1506,14 +1532,13 @@
           if (!title.trim() || !singer.trim() || !fileName.trim() || !owners.trim()) return triggerToast("所有欄位皆為必填！");
           loading.value = true;
           try {
-            const res = await fetch(gasApiUrl.value, {
+            const json = await safeFetchJson(gasApiUrl.value, {
               method: 'POST',
               body: JSON.stringify({ action: 'uploadSongFromUrl', title, singer, owners, lyric, fileName, userName: userName.value, adminPwd: adminPwd.value })
-            });
-            const json = await res.json();
+            }, 1, 1500, 30000);
             if (json.success) { triggerToast(`建檔成功！`); songs.value.push(json.song); showUploadModal.value = false; }
             else triggerToast("建檔失敗: " + json.error);
-          } catch (e) { triggerToast("連線出錯。"); } finally { loading.value = false; }
+          } catch (e) { triggerToast("連線出錯: " + e.message); } finally { loading.value = false; }
         };
 
         const saveSettings = () => {
