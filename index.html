@@ -69,8 +69,8 @@
         <div class="group relative ml-1 flex items-center cursor-pointer">
           <i class="fa fa-qrcode text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-white text-lg transition p-1"></i>
           <div class="absolute left-0 top-full mt-2 hidden group-hover:block z-[100] bg-white dark:bg-slate-800 p-2 rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.5)] border border-slate-200 dark:border-slate-700 w-32">
-            <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https://famidoc.github.io/mp3-player/" alt="QR Code" class="w-full h-auto rounded">
-            <p class="text-center text-[11px] text-slate-800 dark:text-slate-200 font-bold mt-1 tracking-wide">掃描即可聽歌</p>
+            <img :src="currentQrCodeUrl" alt="QR Code" class="w-full h-auto rounded">
+            <p class="text-center text-[11px] text-slate-800 dark:text-slate-200 font-bold mt-1 tracking-wide truncate">{{ currentSong ? ('《' + currentSong.title + '》') : '掃描即可聽歌' }}</p>
           </div>
         </div>
       </div>
@@ -116,6 +116,10 @@
               <p class="text-base text-slate-500 dark:text-slate-400 truncate flex-1 transition-colors"><i class="fa fa-microphone mr-1"></i>{{ currentSong ? currentSong.singer : '未知歌手' }}</p>
               
               <div class="text-right shrink-0 flex items-center gap-1">
+                <button v-if="currentSong" @click="copySongLink(currentSong)" class="text-xs bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 hover:text-cyan-600 dark:hover:text-cyan-400 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-full flex items-center gap-1 font-semibold transition cursor-pointer" title="複製此歌曲專屬分享網址">
+                  <i class="fa fa-share-alt"></i>
+                  <span class="hidden xs:inline">分享</span>
+                </button>
                 <button v-if="currentSong" @click="openEditOwnersModal" class="text-sm bg-cyan-100 dark:bg-cyan-950/80 text-cyan-700 dark:text-cyan-400 hover:bg-cyan-200 dark:hover:bg-cyan-900 border border-cyan-300 dark:border-cyan-800 px-3 py-1 rounded-full flex items-center gap-1 font-semibold truncate max-w-[140px] sm:max-w-[180px] transition cursor-pointer" title="查看完整名單或加歌">
                   <i class="fa fa-list-ul"></i>
                   <span>點歌: {{ currentSong && currentSong.owners && currentSong.owners.length ? currentSong.owners.join(', ') : '無' }}</span>
@@ -248,7 +252,10 @@
               </div>
             </div>
             
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button @click.stop="copySongLink(song)" class="p-2 transition text-slate-400 dark:text-slate-500 hover:text-cyan-600 dark:hover:text-cyan-400 text-base" title="複製此歌曲專屬分享網址">
+                <i class="fa fa-share-alt"></i>
+              </button>
               <button @click.stop="toggleMyFavorite(song)" class="p-2 transition text-lg" title="點擊即可快速將歌曲加入自己的名單！">
                 <i :class="isMyFavorite(song) ? 'fa-solid fa-heart text-red-500' : 'fa-regular fa-heart text-slate-400 dark:text-slate-500 hover:text-red-400'"></i>
               </button>
@@ -1238,6 +1245,11 @@
             isPlaying.value = true;
             showSongList.value = false; 
 
+            if (window.history && window.history.replaceState) {
+              const newUrl = `${window.location.origin}${window.location.pathname}?song=${encodeURIComponent(song.id)}`;
+              window.history.replaceState(null, '', newUrl);
+            }
+
             preloadNextSong();
             
           } catch(e) {
@@ -1328,6 +1340,76 @@
           }
         };
 
+        const getSongShareUrl = (song) => {
+          if (!song) return `${window.location.origin}${window.location.pathname}`;
+          return `${window.location.origin}${window.location.pathname}?song=${encodeURIComponent(song.id)}`;
+        };
+
+        const currentShareUrl = computed(() => {
+          return currentSong.value ? getSongShareUrl(currentSong.value) : `${window.location.origin}${window.location.pathname}`;
+        });
+
+        const currentQrCodeUrl = computed(() => {
+          return `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(currentShareUrl.value)}`;
+        });
+
+        const copySongLink = async (song) => {
+          if (!song) return;
+          const shareUrl = getSongShareUrl(song);
+          try {
+            if (navigator.clipboard && window.isSecureContext) {
+              await navigator.clipboard.writeText(shareUrl);
+            } else {
+              const textarea = document.createElement('textarea');
+              textarea.value = shareUrl;
+              textarea.style.position = 'fixed';
+              textarea.style.opacity = '0';
+              document.body.appendChild(textarea);
+              textarea.focus();
+              textarea.select();
+              document.execCommand('copy');
+              document.body.removeChild(textarea);
+            }
+            triggerToast(`🔗 已複製《${song.title}》的專屬網址！`);
+          } catch (err) {
+            triggerToast(`專屬網址：${shareUrl}`, 6000);
+          }
+        };
+
+        const checkUrlParamsForSong = async () => {
+          try {
+            const urlParams = new URLSearchParams(window.location.search);
+            const songParam = urlParams.get('song') || urlParams.get('id');
+            const titleParam = urlParams.get('title');
+
+            if (!songParam && !titleParam) return;
+
+            let targetSong = null;
+            if (songParam) {
+              targetSong = songs.value.find(s => String(s.id).trim().toLowerCase() === String(songParam).trim().toLowerCase());
+            }
+            if (!targetSong && titleParam) {
+              const cleanTitle = titleParam.trim().toLowerCase();
+              targetSong = songs.value.find(s => s.title && s.title.trim().toLowerCase() === cleanTitle)
+                || songs.value.find(s => s.title && s.title.trim().toLowerCase().includes(cleanTitle));
+            }
+
+            if (targetSong) {
+              showSongList.value = false;
+              currentSongId.value = targetSong.id;
+              triggerToast(`🎵 已直達《${targetSong.title}》！`);
+              try {
+                await playSongById(targetSong.id);
+              } catch (playErr) {
+                console.warn('[Autoplay Policy]', playErr);
+                triggerToast(`🎵 已為您準備《${targetSong.title}》，請點擊播放鈕開始聆聽！`, 5000);
+              }
+            }
+          } catch (e) {
+            console.error('checkUrlParamsForSong error:', e);
+          }
+        };
+
         const fetchDatabase = async () => {
           if (!gasApiUrl.value || gasApiUrl.value.trim() === "" || gasApiUrl.value.includes("YOUR_GAS_WEB_APP_URL_HERE")) {
             showSettingsModal.value = true;
@@ -1339,6 +1421,7 @@
               songs.value = json.data.songs || [];
               visitors.value = json.data.visitors || {};
               if (userName.value) registerVisitor();
+              await checkUrlParamsForSong();
             } else triggerToast("資料庫失敗: " + json.error);
           } catch (e) { triggerToast("API 連線失敗: " + e.message); }
         };
@@ -1769,7 +1852,9 @@
         onMounted(() => {
           fetchDatabase();
           startVisualizer();
-					if (!userName.value) setTimeout(() => { showSettingsModal.value = true; }, 800);
+					const urlParams = new URLSearchParams(window.location.search);
+					const hasSharedSongParam = urlParams.has('song') || urlParams.has('id') || urlParams.has('title');
+					if (!userName.value && !hasSharedSongParam) setTimeout(() => { showSettingsModal.value = true; }, 800);
 					// 每分鐘檢查台灣日期是否已過午夜
 					setInterval(() => {
 						const newDate = getTaiwanDateStr();
@@ -1845,6 +1930,7 @@
         });
 
         return {
+          copySongLink, getSongShareUrl, currentShareUrl, currentQrCodeUrl,
           isDarkMode, toggleTheme, // 導出主題切換方法
           gasApiUrl, userName, adminPwd, isAdmin, songs, visitors, visitorListString, loading, showToast, toastMessage, triggerToast,
           showSongList, searchQuery, showMyPlaylistOnly, playModel, checkedSongs, filteredSongs, playlistQueue,
