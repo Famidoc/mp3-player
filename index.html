@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="color-scheme" content="dark light">
+  <script>
+    (function(){try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem('mp3player_theme')??'dark';}catch(_){}})();
+  </script>
   <title>MP3 Player</title>
   <link rel="manifest" href="manifest.json" id="pwa-manifest">
   
@@ -15,11 +20,16 @@
     }
   </script>
 
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/vue@3.4.21/dist/vue.global.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <script src="https://cdn.jsdelivr.net/npm/vue@3.4.21/dist/vue.global.min.js" integrity="sha384-J+dfID33OmGT/tsK6whL1x93CbigHB2VzmrRafLA6tSz23yYNrkmbYErasHrxL0F" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" integrity="sha384-c6Uo4N9c3SOEigMVzP6IshUG1wQ5uMp3xeoQFiHWAQ86joWdgyajkvopySyKy/Z6" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   
   <style>
+    :root {
+      color-scheme: light dark;
+      &:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+      &:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+    }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     @keyframes marquee {
@@ -646,8 +656,10 @@
         const applyTheme = () => {
           if (isDarkMode.value) {
             document.documentElement.classList.add('dark');
+            { const m = document.querySelector('meta[name="color-scheme"]'); if (m) m.content = 'dark'; }
           } else {
             document.documentElement.classList.remove('dark');
+            { const m = document.querySelector('meta[name="color-scheme"]'); if (m) m.content = 'light'; }
           }
         };
 
@@ -1324,7 +1336,7 @@
               try {
                 return JSON.parse(rawText);
               } catch (e) {
-                throw new Error('資料格式解析失敗: ' + e.message);
+                throw new Error('資料格式解析失敗: ' + e.message, { cause: e });
               }
             } catch (err) {
               clearTimeout(timeoutId);
@@ -1332,7 +1344,7 @@
               const isLast = attempt === retries;
               console.warn(`[MP3 API] 請求失敗 (第 ${attempt + 1} 次):`, isAbort ? '連線逾時' : err.message);
               if (isLast) {
-                if (isAbort) throw new Error('連線逾時 (Google 伺服器回應過慢，請稍後重試)');
+                if (isAbort) throw new Error('連線逾時 (Google 伺服器回應過慢，請稍後重試)', { cause: err });
                 throw err;
               }
               await new Promise(r => setTimeout(r, delayMs));
